@@ -16,8 +16,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache curl flex \
-            git gnupg gperf libncurses5-dev libssl-dev python3 rsync unzip zip \
-            libelf-dev cpio kmod device-tree-compiler \
+            git gnupg gperf libncurses5-dev libssl-dev python3 python-is-python3 \
+            rsync unzip zip libelf-dev cpio kmod device-tree-compiler \
+            libxml2-utils libexpat1-dev \
             gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
 
       - name: Setup NDK r27d (Clang/LLD)
@@ -27,116 +28,37 @@ jobs:
           echo "ANDROID_NDK=$PWD/android-ndk-r27d" >> $GITHUB_ENV
           echo "$PWD/android-ndk-r27d/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_PATH
 
-      - name: Patch and Download missing headers
+      - name: Patch source files
         run: |
-          # 0. Download dsi.xml.h
-          DSI_XML_URL="https://raw.githubusercontent.com/xanmod/linux/8f59ee9a570c2e9dec2b934d924264a64230d5d0/drivers/gpu/drm/msm/dsi/dsi.xml.h"
-          mkdir -p drivers/gpu/drm/msm/dsi
-          wget -q --retry-connrefused --tries=3 -O drivers/gpu/drm/msm/dsi/dsi.xml.h "$DSI_XML_URL"
-
-          echo "=== Verifikasi dsi.xml.h ==="
-          ls -lh drivers/gpu/drm/msm/dsi/dsi.xml.h
-          if [ ! -s drivers/gpu/drm/msm/dsi/dsi.xml.h ]; then
-            echo "ERROR: dsi.xml.h kosong atau gagal diunduh!"
-            exit 1
-          fi
-
-          # 0b. Tambahkan definisi register 28nm PHY yang hilang (fallback)
-          cat >> drivers/gpu/drm/msm/dsi/dsi.xml.h << 'EOF'
-
-          /* Fallback definitions for 28nm DSI PHY registers */
-          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_0
-          #define REG_DSI_28nm_PHY_TIMING_CTRL_0 0x00000140
-          #endif
-          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_1
-          #define REG_DSI_28nm_PHY_TIMING_CTRL_1 0x00000144
-          #endif
-          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_2
-          #define REG_DSI_28nm_PHY_TIMING_CTRL_2 0x00000148
-          #endif
-          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_3
-          #define REG_DSI_28nm_PHY_TIMING_CTRL_3 0x0000014c
-          #endif
-          #ifndef DSI_28nm_PHY_TIMING_CTRL_3_CLK_ZERO_8
-          #define DSI_28nm_PHY_TIMING_CTRL_3_CLK_ZERO_8 0x00000001
-          #endif
-          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_4
-          #define REG_DSI_28nm_PHY_TIMING_CTRL_4 0x00000150
-          #endif
-          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_5
-          #define REG_DSI_28nm_PHY_TIMING_CTRL_5 0x00000154
-          #endif
-          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_6
-          #define REG_DSI_28nm_PHY_TIMING_CTRL_6 0x00000158
-          #endif
-          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_7
-          #define REG_DSI_28nm_PHY_TIMING_CTRL_7 0x0000015c
-          #endif
-          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_8
-          #define REG_DSI_28nm_PHY_TIMING_CTRL_8 0x00000160
-          #endif
-          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_9
-          #define REG_DSI_28nm_PHY_TIMING_CTRL_9 0x00000164
-          #endif
-          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_10
-          #define REG_DSI_28nm_PHY_TIMING_CTRL_10 0x00000168
-          #endif
-          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_11
-          #define REG_DSI_28nm_PHY_TIMING_CTRL_11 0x0000016c
-          #endif
-          #ifndef REG_DSI_28nm_PHY_REGULATOR_CTRL_0
-          #define REG_DSI_28nm_PHY_REGULATOR_CTRL_0 0x00000000
-          #endif
-          #ifndef REG_DSI_28nm_PHY_REGULATOR_CTRL_1
-          #define REG_DSI_28nm_PHY_REGULATOR_CTRL_1 0x00000004
-          #endif
-          #ifndef REG_DSI_28nm_PHY_REGULATOR_CTRL_2
-          #define REG_DSI_28nm_PHY_REGULATOR_CTRL_2 0x00000008
-          #endif
-          #ifndef REG_DSI_28nm_PHY_REGULATOR_CTRL_3
-          #define REG_DSI_28nm_PHY_REGULATOR_CTRL_3 0x0000000c
-          #endif
-          #ifndef REG_DSI_28nm_PHY_REGULATOR_CTRL_4
-          #define REG_DSI_28nm_PHY_REGULATOR_CTRL_4 0x00000010
-          #endif
-          #ifndef REG_DSI_28nm_PHY_REGULATOR_CTRL_5
-          #define REG_DSI_28nm_PHY_REGULATOR_CTRL_5 0x00000014
-          #endif
-          #ifndef REG_DSI_28nm_PHY_REGULATOR_CAL_PWR_CFG
-          #define REG_DSI_28nm_PHY_REGULATOR_CAL_PWR_CFG 0x00000018
-          #endif
-          EOF
-
-          # 0c. Copy dsi.xml.h ke folder phy/
-          mkdir -p drivers/gpu/drm/msm/dsi/phy
-          cp drivers/gpu/drm/msm/dsi/dsi.xml.h drivers/gpu/drm/msm/dsi/phy/dsi.xml.h
-          echo "Copied dsi.xml.h to phy/ folder."
-
           # 1. Fix vDSO linking
           VDSO_MK="arch/arm64/kernel/vdso/Makefile"
           if [ -f "$VDSO_MK" ]; then
             sed -i 's/\$(CC)/\$(LD)/g' "$VDSO_MK"
+            echo "Patched $VDSO_MK"
           fi
 
           # 2. Fix TRACE_INCLUDE_PATH dpu_trace.h
           DPU_TRACE="drivers/gpu/drm/msm/disp/dpu1/dpu_trace.h"
           if [ -f "$DPU_TRACE" ]; then
             sed -i 's|#define TRACE_INCLUDE_PATH.*|#define TRACE_INCLUDE_PATH ../../drivers/gpu/drm/msm/disp/dpu1|' "$DPU_TRACE"
+            echo "Patched $DPU_TRACE"
           fi
 
-          # 3. Fix DSI PHY include
+          # 3. Fix DSI PHY include: dsi_phy.h -> ../dsi.h
           DSI_PHY_H="drivers/gpu/drm/msm/dsi/phy/dsi_phy.h"
           if [ -f "$DSI_PHY_H" ]; then
             sed -i 's|#include "dsi.h"|#include "../dsi.h"|' "$DSI_PHY_H"
+            echo "Patched $DSI_PHY_H"
           fi
 
-          # 4. Fix strnstr call
+          # 4. Fix strnstr call in msm_drv.c
           MSM_DRV="drivers/gpu/drm/msm/msm_drv.c"
           if [ -f "$MSM_DRV" ]; then
             sed -i -E 's/strnstr\(dev_name\(dev\), "mdp"\)/strnstr(dev_name(dev), "mdp", strlen("mdp"))/g' "$MSM_DRV"
+            echo "Patched $MSM_DRV"
           fi
 
-          # 5. Include path di Makefile MSM
+          # 5. Tambahin include path di Makefile MSM
           MSM_MK="drivers/gpu/drm/msm/Makefile"
           if [ -f "$MSM_MK" ]; then
             if ! grep -q "drivers/gpu/drm/msm/dsi" "$MSM_MK"; then
@@ -159,13 +81,15 @@ jobs:
             DEF=whyred-perf_defconfig
           else
             echo "Defconfig whyred tidak ditemukan!"
+            find arch/arm64/configs -iname "*whyred*"
             exit 1
           fi
           echo "Using defconfig: $DEF"
 
-          make O=out $COMMON $DEF
+          # In-tree build (tanpa O=out)
+          make $COMMON $DEF
 
-          ./scripts/config --file out/.config \
+          ./scripts/config --file .config \
             --disable LTO_CLANG --disable LTO --disable CFI_CLANG --disable CFI_PERMISSIVE \
             --disable WERROR \
             --enable CMDLINE_EXTEND --disable CMDLINE_FORCE \
@@ -177,10 +101,10 @@ jobs:
             --enable DRM --enable DRM_MSM --enable DRM_MSM_DSI \
             --enable BLK_DEV_INITRD --enable RD_GZIP --enable ANDROID_BINDER_IPC --enable DEVTMPFS --enable TMPFS || true
 
-          make O=out $COMMON olddefconfig
+          make $COMMON olddefconfig
 
           echo "=== Check critical config ==="
-          grep -E "CONFIG_CMDLINE|CONFIG_LTO|CONFIG_CFI|CONFIG_FB_SIMPLE|CONFIG_FRAMEBUFFER_CONSOLE|CONFIG_VT=|CONFIG_VT_CONSOLE|CONFIG_PSTORE|CONFIG_MMC_SDHCI_MSM|CONFIG_DRM_MSM|CONFIG_DRM_MSM_DSI" out/.config || true
+          grep -E "CONFIG_CMDLINE|CONFIG_LTO|CONFIG_CFI|CONFIG_FB_SIMPLE|CONFIG_FRAMEBUFFER_CONSOLE|CONFIG_VT=|CONFIG_VT_CONSOLE|CONFIG_PSTORE|CONFIG_MMC_SDHCI_MSM|CONFIG_DRM_MSM|CONFIG_DRM_MSM_DSI" .config || true
 
       - name: Build Kernel + DTB + Modules
         run: |
@@ -199,18 +123,31 @@ jobs:
           REL_DTB="${REL_DTS%.dts}.dtb"
           echo "DTB target: $REL_DTB"
 
-          make O=out $COMMON KCFLAGS="$KCFLAGS" -j$(nproc) Image.gz "$REL_DTB"
-          make O=out $COMMON KCFLAGS="$KCFLAGS" -j$(nproc) modules || true
+          # Generate dsi.xml.h dari dsi.xml terlebih dahulu biar gak kena race/not found
+          echo "=== Generate dsi.xml.h ==="
+          make $COMMON KCFLAGS="$KCFLAGS" -j$(nproc) drivers/gpu/drm/msm/dsi/dsi.xml.h || true
+          if [ -f drivers/gpu/drm/msm/dsi/dsi.xml.h ]; then
+            echo "dsi.xml.h generated:"
+            ls -lh drivers/gpu/drm/msm/dsi/dsi.xml.h
+            # Copy juga ke phy/ buat dsi_phy_28nm.c
+            cp -f drivers/gpu/drm/msm/dsi/dsi.xml.h drivers/gpu/drm/msm/dsi/phy/dsi.xml.h
+          else
+            echo "dsi.xml.h tidak ke-generate, coba cari manual..."
+          fi
 
-          if [ ! -f out/arch/arm64/boot/Image.gz ] && [ -f out/arch/arm64/boot/Image ]; then
-            gzip -c out/arch/arm64/boot/Image > out/arch/arm64/boot/Image.gz
+          echo "=== Build Image.gz + DTB ==="
+          make $COMMON KCFLAGS="$KCFLAGS" -j$(nproc) Image.gz "$REL_DTB"
+          make $COMMON KCFLAGS="$KCFLAGS" -j$(nproc) modules || true
+
+          if [ ! -f arch/arm64/boot/Image.gz ] && [ -f arch/arm64/boot/Image ]; then
+            gzip -c arch/arm64/boot/Image > arch/arm64/boot/Image.gz
           fi
 
           echo "=== Output checks ==="
-          ls -lh out/arch/arm64/boot/Image.gz
-          find out/arch/arm64/boot/dts -iname "*whyred*.dtb"
+          ls -lh arch/arm64/boot/Image.gz
+          find arch/arm64/boot/dts -iname "*whyred*.dtb"
           mkdir -p out_modules
-          find out -name "*.ko" -exec cp -f {} out_modules/ \;
+          find drivers -name "*.ko" -exec cp -f {} out_modules/ \; 2>/dev/null || true
           echo "Jumlah .ko: $(ls -1 out_modules/*.ko 2>/dev/null | wc -l)"
 
       - name: Setup magiskboot
@@ -250,7 +187,7 @@ jobs:
           echo "=== Header cmdline sesudah edit ==="
           grep -i "cmdline" header || true
 
-          DTB=$(find ../out/arch/arm64/boot/dts -iname "*whyred*.dtb" | head -n 1)
+          DTB=$(find ../arch/arm64/boot/dts -iname "*whyred*.dtb" | head -n 1)
           echo "Using 4.19 DTB: $DTB"
           ls -lh "$DTB"
 
@@ -276,7 +213,7 @@ jobs:
           ls -lh 419_qcdt.dtb
 
           echo "=== Repack 4.19 non-dynamic ==="
-          cp ../out/arch/arm64/boot/Image.gz kernel
+          cp ../arch/arm64/boot/Image.gz kernel
           cp 419_qcdt.dtb kernel_dtb
           ../magiskboot repack boot.img new-boot-419-nondyn.img
           ls -lh new-boot-419-nondyn.img
