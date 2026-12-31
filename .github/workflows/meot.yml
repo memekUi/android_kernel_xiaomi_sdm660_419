@@ -1,4 +1,4 @@
-name: meotnon
+name: Build 4.19 Whyred Non-Dynamic
 
 on:
   workflow_dispatch:
@@ -18,7 +18,7 @@ jobs:
           sudo apt-get install -y bc bison build-essential ccache curl flex \
             g++-multilib gcc-multilib git gnupg gperf libncurses5-dev \
             libssl-dev python3 rsync unzip zip libelf-dev cpio kmod \
-            device-tree-compiler
+            device-tree-compiler gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
 
       - name: Setup NDK r27d (Clang)
         run: |
@@ -29,6 +29,9 @@ jobs:
 
       - name: Generate defconfig
         run: |
+          export PATH="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          COMMON="ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- LD=aarch64-linux-gnu-ld AR=aarch64-linux-gnu-ar NM=aarch64-linux-gnu-nm OBJCOPY=aarch64-linux-gnu-objcopy OBJDUMP=aarch64-linux-gnu-objdump STRIP=aarch64-linux-gnu-strip"
+
           if [ -f arch/arm64/configs/vendor/whyred-perf_defconfig ]; then
             DEF=vendor/whyred-perf_defconfig
           elif [ -f arch/arm64/configs/whyred-perf_defconfig ]; then
@@ -39,9 +42,10 @@ jobs:
             exit 1
           fi
           echo "Using defconfig: $DEF"
-          make O=out ARCH=arm64 $DEF
+
+          make O=out $COMMON $DEF
           ./scripts/config --file out/.config --disable WERROR || true
-          make O=out ARCH=arm64 olddefconfig
+          make O=out $COMMON olddefconfig
 
           echo "=== Check critical config ==="
           grep -E "CONFIG_CMDLINE|CONFIG_MMC_SDHCI_MSM|CONFIG_DRM_MSM|CONFIG_EXT4_FS|CONFIG_F2FS_FS|CONFIG_DM_VERITY|CONFIG_ANDROID_BINDER_IPC|CONFIG_BLK_DEV_INITRD|CONFIG_RD_GZIP|CONFIG_PSTORE" out/.config || true
@@ -49,36 +53,33 @@ jobs:
       - name: Build Kernel + DTB
         run: |
           export PATH="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          COMMON="ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- LD=aarch64-linux-gnu-ld AR=aarch64-linux-gnu-ar NM=aarch64-linux-gnu-nm OBJCOPY=aarch64-linux-gnu-objcopy OBJDUMP=aarch64-linux-gnu-objdump STRIP=aarch64-linux-gnu-strip"
+          KCFLAGS="-Wno-error -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-incompatible-function-pointer-types"
 
-          # Cari file DTS whyred
           WHYRED_DTS=$(find arch/arm64/boot/dts -iname "*whyred*.dts" | head -n 1)
           echo "Found whyred dts: $WHYRED_DTS"
-
-          make O=out ARCH=arm64 \
-            CC=clang CLANG_TRIPLE=aarch64-linux-gnu- \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            KCFLAGS="-Wno-error -Wno-implicit-function-declaration -Wno-int-conversion" \
-            -j$(nproc) Image.gz dtbs || true
-
-          # Kalau dtbs gagal karena board lain, compile DTS whyred langsung
-          if [ -z "$(find out/arch/arm64/boot/dts -iname '*whyred*.dtb' | head -n 1)" ] && [ -n "$WHYRED_DTS" ]; then
-            REL_DTS=${WHYRED_DTS#arch/arm64/boot/dts/}
-            REL_DTB="${REL_DTS%.dts}.dtb"
-            echo "Fallback build dtb: $REL_DTB"
-            make O=out ARCH=arm64 \
-              CC=clang CLANG_TRIPLE=aarch64-linux-gnu- \
-              CROSS_COMPILE=aarch64-linux-gnu- \
-              KCFLAGS="-Wno-error -Wno-implicit-function-declaration -Wno-int-conversion" \
-              -j$(nproc) "$REL_DTB"
+          if [ -z "$WHYRED_DTS" ]; then
+            echo "DTS whyred tidak ditemukan!"
+            exit 1
           fi
+
+          REL_DTS=${WHYRED_DTS#arch/arm64/boot/dts/}
+          REL_DTB="${REL_DTS%.dts}.dtb"
+          echo "DTB target: $REL_DTB"
+
+          echo "=== Build Image.gz ==="
+          make O=out $COMMON KCFLAGS="$KCFLAGS" -j$(nproc) Image.gz
 
           if [ ! -f out/arch/arm64/boot/Image.gz ] && [ -f out/arch/arm64/boot/Image ]; then
             gzip -c out/arch/arm64/boot/Image > out/arch/arm64/boot/Image.gz
           fi
 
+          echo "=== Build whyred DTB ==="
+          make O=out $COMMON KCFLAGS="$KCFLAGS" -j$(nproc) "$REL_DTB"
+
+          echo "=== Output checks ==="
           ls -lh out/arch/arm64/boot/Image.gz
-          echo "=== DTB results ==="
-          find out/arch/arm64/boot/dts -iname "*whyred*.dtb" -o -iname "*sdm660*.dtb" -o -iname "*sdm636*.dtb"
+          find out/arch/arm64/boot/dts -iname "*whyred*.dtb"
 
       - name: Setup magiskboot
         run: |
@@ -100,12 +101,14 @@ jobs:
           ../magiskboot unpack boot.img
           ls -lh kernel kernel_dtb ramdisk.cpio
           cp kernel_dtb stock_kernel_dtb
+          cp kernel stock_kernel
 
           DTB=$(find ../out/arch/arm64/boot/dts -iname "*whyred*.dtb" | head -n 1)
           if [ -z "$DTB" ]; then
-            DTB=$(find ../out/arch/arm64/boot/dts -iname "*sdm660*.dtb" | head -n 1)
+            echo "DTB hasil build tidak ditemukan!"
+            exit 1
           fi
-          echo "Using DTB: $DTB"
+          echo "Using 4.19 DTB: $DTB"
           ls -lh "$DTB"
 
           cat > ../qcdt_tool.py << 'PYEOF'
@@ -145,15 +148,19 @@ jobs:
               props=[]
               for l in open(stock_dts):
                   s=l.strip()
-                  if s.startswith(("qcom,msm-id","qcom,board-id","qcom,pmic-id")): props.append(l.rstrip())
-              out=[]; ins=False; have=open(target_dts).read()
+                  if s.startswith(("qcom,msm-id","qcom,board-id","qcom,pmic-id")):
+                      props.append(l.rstrip())
+              out=[]; ins=False
               for l in open(target_dts).read().splitlines():
+                  s=l.strip()
+                  if s.startswith(("qcom,msm-id","qcom,board-id","qcom,pmic-id")):
+                      continue
                   out.append(l)
-                  if not ins and l.strip()=="/ {":
-                      for p in props:
-                          if p.strip().split("=")[0].strip() not in have: out.append(p)
+                  if not ins and s in ("/ {", "/{"):
+                      out.extend(props)
                       ins=True
-              open(out_dts,"w").write("\n".join(out)+"\n"); print(f"Injected: {props}")
+              open(out_dts,"w").write("\n".join(out)+"\n")
+              print(f"Injected stock IDs: {props}")
           cmd=sys.argv[1]
           if cmd=="extract": extract_first(open(sys.argv[2],"rb").read(), sys.argv[3])
           elif cmd=="wrap": wrap_qcdt(sys.argv[2],sys.argv[3],sys.argv[4])
@@ -162,8 +169,8 @@ jobs:
 
           python3 ../qcdt_tool.py extract stock_kernel_dtb stock_first.dtb
           dtc -I dtb -O dts stock_first.dtb > stock_first.dts 2>/dev/null || true
-          dtc -I dtb -O dts "$DTB" > 419.dts 2>/dev/null || true
 
+          dtc -I dtb -O dts "$DTB" > 419.dts 2>/dev/null || true
           python3 ../qcdt_tool.py inject stock_first.dts 419.dts 419_ids.dts
           dtc -I dts -O dtb -o 419_ids.dtb 419_ids.dts
 
@@ -174,6 +181,13 @@ jobs:
           fi
           ls -lh 419_qcdt.dtb
 
+          echo "=== Repack stock control ==="
+          cp stock_kernel kernel
+          cp stock_kernel_dtb kernel_dtb
+          ../magiskboot repack boot.img new-boot-stock.img
+          ls -lh new-boot-stock.img
+
+          echo "=== Repack 4.19 non-dynamic ==="
           cp ../out/arch/arm64/boot/Image.gz kernel
           cp 419_qcdt.dtb kernel_dtb
           ../magiskboot repack boot.img new-boot-419-nondyn.img
@@ -185,5 +199,6 @@ jobs:
           name: boot-419-nondyn
           path: |
             work/new-boot-419-nondyn.img
+            work/new-boot-stock.img
             work/419.dts
             work/stock_first.dts
