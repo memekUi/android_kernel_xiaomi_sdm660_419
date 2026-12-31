@@ -29,7 +29,7 @@ jobs:
 
       - name: Patch vDSO, DPU trace, strnstr, and DSI include path
         run: |
-          # 1. Fix vDSO linking biar pakai LD (ld.lld), bukan CC
+          # 1. Fix vDSO linking
           VDSO_MK="arch/arm64/kernel/vdso/Makefile"
           if [ -f "$VDSO_MK" ]; then
             sed -i 's/\$(CC)/\$(LD)/g' "$VDSO_MK"
@@ -40,30 +40,22 @@ jobs:
           DPU_TRACE="drivers/gpu/drm/msm/disp/dpu1/dpu_trace.h"
           if [ -f "$DPU_TRACE" ]; then
             sed -i 's|#define TRACE_INCLUDE_PATH.*|#define TRACE_INCLUDE_PATH ../../drivers/gpu/drm/msm/disp/dpu1|' "$DPU_TRACE"
-            echo "Patched $DPU_TRACE:"
-            grep -n "TRACE_INCLUDE_PATH" "$DPU_TRACE" || true
+            echo "Patched $DPU_TRACE"
           fi
 
-          # 3. Tambahin include path di Makefile MSM buat dpu1 & dsi
-          MSM_MK="drivers/gpu/drm/msm/Makefile"
-          if [ -f "$MSM_MK" ]; then
-            # Tambahin include path dsi biar dsi_phy.c bisa nemuin dsi.h
-            if ! grep -q "drivers/gpu/drm/msm/dsi" "$MSM_MK"; then
-              echo 'ccflags-y += -I$(srctree)/drivers/gpu/drm/msm/dsi' >> "$MSM_MK"
-              echo "Patched $MSM_MK (DSI include path)"
-            fi
-            if ! grep -q "disp/dpu1" "$MSM_MK"; then
-              echo 'ccflags-y += -I$(srctree)/drivers/gpu/drm/msm/disp/dpu1' >> "$MSM_MK"
-              echo "Patched $MSM_MK (DPU include path)"
-            fi
+          # 3. Fix DSI PHY include: dsi_phy.h -> ../dsi.h
+          DSI_PHY_H="drivers/gpu/drm/msm/dsi/phy/dsi_phy.h"
+          if [ -f "$DSI_PHY_H" ]; then
+            sed -i 's|#include "dsi.h"|#include "../dsi.h"|' "$DSI_PHY_H"
+            echo "Patched $DSI_PHY_H:"
+            grep -n "dsi.h" "$DSI_PHY_H" || true
           fi
 
-          # 4. Fix strnstr call di msm_drv.c
+          # 4. Fix strnstr call in msm_drv.c
           MSM_DRV="drivers/gpu/drm/msm/msm_drv.c"
           if [ -f "$MSM_DRV" ]; then
             sed -i -E 's/strnstr\(dev_name\(dev\), "mdp"\)/strnstr(dev_name(dev), "mdp", strlen("mdp"))/g' "$MSM_DRV"
-            echo "Patched $MSM_DRV:"
-            grep -n "strnstr" "$MSM_DRV" || true
+            echo "Patched $MSM_DRV"
           fi
 
       - name: Generate defconfig
