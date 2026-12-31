@@ -34,28 +34,24 @@ jobs:
           VDSO_MK="arch/arm64/kernel/vdso/Makefile"
           if [ -f "$VDSO_MK" ]; then
             sed -i 's/\$(CC)/\$(LD)/g' "$VDSO_MK"
-            echo "Patched $VDSO_MK"
           fi
 
           # 2. Fix TRACE_INCLUDE_PATH dpu_trace.h
           DPU_TRACE="drivers/gpu/drm/msm/disp/dpu1/dpu_trace.h"
           if [ -f "$DPU_TRACE" ]; then
             sed -i 's|#define TRACE_INCLUDE_PATH.*|#define TRACE_INCLUDE_PATH ../../drivers/gpu/drm/msm/disp/dpu1|' "$DPU_TRACE"
-            echo "Patched $DPU_TRACE"
           fi
 
           # 3. Fix DSI PHY include
           DSI_PHY_H="drivers/gpu/drm/msm/dsi/phy/dsi_phy.h"
           if [ -f "$DSI_PHY_H" ]; then
             sed -i 's|#include "dsi.h"|#include "../dsi.h"|' "$DSI_PHY_H"
-            echo "Patched $DSI_PHY_H"
           fi
 
           # 4. Fix strnstr call in msm_drv.c
           MSM_DRV="drivers/gpu/drm/msm/msm_drv.c"
           if [ -f "$MSM_DRV" ]; then
             sed -i -E 's/strnstr\(dev_name\(dev\), "mdp"\)/strnstr(dev_name(dev), "mdp", strlen("mdp"))/g' "$MSM_DRV"
-            echo "Patched $MSM_DRV"
           fi
 
           # 5. Include path di Makefile MSM
@@ -69,36 +65,19 @@ jobs:
             fi
           fi
 
-          # 6. Fix camera_v2-legacy include <msm_camera_tz_util.h>
-          for CAM_FILE in \
-            drivers/media/platform/msm/camera_v2-legacy/common/cam_smmu_api.c \
-            drivers/media/platform/msm/camera_v2/common/cam_smmu_api.c; do
-            if [ -f "$CAM_FILE" ]; then
-              sed -i 's|#include <msm_camera_tz_util.h>|#include "msm_camera_tz_util.h"|' "$CAM_FILE"
-              echo "Patched $CAM_FILE"
-            fi
-          done
+          # 6. Bypass camera_v2-legacy & camera_v2 di Makefile (biar error include CAF gak muncul)
+          CAM_PARENT_MK="drivers/media/platform/msm/Makefile"
+          if [ -f "$CAM_PARENT_MK" ]; then
+            sed -i 's/^\(obj-.*camera_v2-legacy.*\)/# \1/g' "$CAM_PARENT_MK"
+            sed -i 's/^\(obj-.*camera_v2\/.*\)/# \1/g' "$CAM_PARENT_MK"
+            echo "Patched $CAM_PARENT_MK (disabled camera legacy)"
+            grep -i camera "$CAM_PARENT_MK" || true
+          fi
 
-          # 7. Include path camera_v2-legacy/common ke Makefile
-          for CAM_MK in \
-            drivers/media/platform/msm/camera_v2-legacy/Makefile \
-            drivers/media/platform/msm/camera_v2-legacy/common/Makefile \
-            drivers/media/platform/msm/camera_v2/Makefile \
-            drivers/media/platform/msm/camera_v2/common/Makefile; do
-            if [ -f "$CAM_MK" ]; then
-              if ! grep -q "camera_v2-legacy/common" "$CAM_MK"; then
-                echo 'ccflags-y += -I$(srctree)/drivers/media/platform/msm/camera_v2-legacy/common' >> "$CAM_MK"
-                echo "Patched $CAM_MK (camera legacy include path)"
-              fi
-            fi
-          done
-
-          # 8. Fix include msm_isp.h di trace event msm_cam-legacy.h
+          # 7. Komen include msm_isp.h di trace event msm_cam-legacy.h (jaga-jaga kalau trace tetep kebuild)
           CAM_TRACE_HEADER="include/trace/events/msm_cam-legacy.h"
           if [ -f "$CAM_TRACE_HEADER" ]; then
-            sed -i 's|#include "msm_isp.h"|#include "../../../drivers/media/platform/msm/camera_v2-legacy/isp/msm_isp.h"|' "$CAM_TRACE_HEADER"
-            echo "Patched $CAM_TRACE_HEADER:"
-            grep -n "msm_isp.h" "$CAM_TRACE_HEADER" || true
+            sed -i 's|#include "msm_isp.h"|// #include "msm_isp.h"|' "$CAM_TRACE_HEADER" || true
           fi
 
       - name: Generate defconfig
@@ -130,7 +109,8 @@ jobs:
             --enable EXT4_FS --enable F2FS_FS \
             --enable MMC --enable MMC_BLOCK --enable MMC_SDHCI --enable MMC_SDHCI_MSM \
             --enable DRM --enable DRM_MSM --enable DRM_MSM_DSI \
-            --enable BLK_DEV_INITRD --enable RD_GZIP --enable ANDROID_BINDER_IPC --enable DEVTMPFS --enable TMPFS || true
+            --enable BLK_DEV_INITRD --enable RD_GZIP --enable ANDROID_BINDER_IPC --enable DEVTMPFS --enable TMPFS \
+            --disable MSMB_CAMERA --disable MSM_CAMERA --disable QCOM_CAMERA --disable CAMERA_V2_LEGACY --disable MEDIA_CAMERA_SUPPORT || true
 
           make $COMMON olddefconfig
 
@@ -163,11 +143,13 @@ jobs:
 
           echo "=== Build Image.gz + DTB ==="
           make $COMMON KCFLAGS="$KCFLAGS" -j$(nproc) Image.gz "$REL_DTB"
-          make $COMMON KCFLAGS="$KCFLAGS" -j$(nproc) modules || true
 
           if [ ! -f arch/arm64/boot/Image.gz ] && [ -f arch/arm64/boot/Image ]; then
             gzip -c arch/arm64/boot/Image > arch/arm64/boot/Image.gz
           fi
+
+          echo "=== Try build modules (optional) ==="
+          make $COMMON KCFLAGS="$KCFLAGS" -j$(nproc) modules || true
 
           echo "=== Output checks ==="
           ls -lh arch/arm64/boot/Image.gz
@@ -201,16 +183,11 @@ jobs:
           cp kernel_dtb stock_kernel_dtb
           cp kernel stock_kernel
 
-          echo "=== Header sebelum edit ==="
-          cat header || true
-
           if [ -f header ]; then
             if grep -qi "^cmdline[[:space:]]*=" header; then
               sed -i -E 's|^(cmdline[[:space:]]*=.*)|\1 console=tty0 fbcon=map:0 ignore_loglevel loglevel=8|I' header
             fi
           fi
-
-          echo "=== Header cmdline sesudah edit ==="
           grep -i "cmdline" header || true
 
           DTB=$(find ../arch/arm64/boot/dts -iname "*whyred*.dtb" | head -n 1)
