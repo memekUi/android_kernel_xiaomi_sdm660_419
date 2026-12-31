@@ -41,7 +41,7 @@ jobs:
             exit 1
           fi
 
-          # 0b. Tambahkan definisi register yang hilang (fallback)
+          # 0b. Tambahkan definisi register fallback untuk dsi_host.c
           cat >> drivers/gpu/drm/msm/dsi/dsi.xml.h << 'EOF'
 
           /* Fallback definitions for older DSI register names */
@@ -76,7 +76,12 @@ jobs:
           #define DSI_CMD_MDP_STREAM_TOTAL_V_TOTAL__SHIFT 16
           #endif
           EOF
-          echo "Added fallback register definitions."
+
+          # 0c. Copy dsi.xml.h ke folder phy/ karena dsi_phy_28nm.c ada di subfolder phy/
+          mkdir -p drivers/gpu/drm/msm/dsi/phy
+          cp drivers/gpu/drm/msm/dsi/dsi.xml.h drivers/gpu/drm/msm/dsi/phy/dsi.xml.h
+          echo "Copied dsi.xml.h to phy/ folder:"
+          ls -lh drivers/gpu/drm/msm/dsi/phy/dsi.xml.h
 
           # 1. Fix vDSO linking
           VDSO_MK="arch/arm64/kernel/vdso/Makefile"
