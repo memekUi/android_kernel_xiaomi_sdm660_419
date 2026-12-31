@@ -27,7 +27,7 @@ jobs:
           echo "ANDROID_NDK=$PWD/android-ndk-r27d" >> $GITHUB_ENV
           echo "$PWD/android-ndk-r27d/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_PATH
 
-      - name: Patch vDSO Makefile & DPU trace header
+      - name: Patch vDSO Makefile, DPU trace header, and strnstr call
         run: |
           # 1. Fix vDSO linking biar pakai LD (ld.lld), bukan CC
           VDSO_MK="arch/arm64/kernel/vdso/Makefile"
@@ -49,6 +49,15 @@ jobs:
           if [ -f "$MSM_MK" ] && ! grep -q "disp/dpu1" "$MSM_MK"; then
             echo 'ccflags-y += -I$(srctree)/drivers/gpu/drm/msm -I$(srctree)/drivers/gpu/drm/msm/disp/dpu1' >> "$MSM_MK"
             echo "Patched $MSM_MK"
+          fi
+
+          # 4. Fix strnstr call di msm_drv.c (tambah argumen ke-3: strlen)
+          MSM_DRV="drivers/gpu/drm/msm/msm_drv.c"
+          if [ -f "$MSM_DRV" ]; then
+            # Ganti pemanggilan strnstr dengan 2 argumen menjadi 3 argumen
+            sed -i -E 's/strnstr\(dev_name\(dev\), "mdp"\)/strnstr(dev_name(dev), "mdp", strlen("mdp"))/g' "$MSM_DRV"
+            echo "Patched $MSM_DRV:"
+            grep -n "strnstr" "$MSM_DRV" || true
           fi
 
       - name: Generate defconfig
