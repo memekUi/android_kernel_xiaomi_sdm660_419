@@ -27,21 +27,33 @@ jobs:
           echo "ANDROID_NDK=$PWD/android-ndk-r27d" >> $GITHUB_ENV
           echo "$PWD/android-ndk-r27d/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_PATH
 
-      - name: Patch vDSO Makefile to use LD
+      - name: Patch vDSO Makefile & DPU trace header
         run: |
-          VDso_MAKEFILE="arch/arm64/kernel/vdso/Makefile"
-          if [ -f "$VDso_MAKEFILE" ]; then
-            sed -i 's/\$(CC)/\$(LD)/g' "$VDso_MAKEFILE"
-            echo "Patched $VDso_MAKEFILE"
-            grep -n "LD" "$VDso_MAKEFILE" | head -n 5 || true
-          else
-            echo "Makefile vdso tidak ditemukan!"
+          # 1. Fix vDSO linking biar pakai LD (ld.lld), bukan CC
+          VDSO_MK="arch/arm64/kernel/vdso/Makefile"
+          if [ -f "$VDSO_MK" ]; then
+            sed -i 's/\$(CC)/\$(LD)/g' "$VDSO_MK"
+            echo "Patched $VDSO_MK"
+          fi
+
+          # 2. Fix TRACE_INCLUDE_PATH dpu_trace.h
+          DPU_TRACE="drivers/gpu/drm/msm/disp/dpu1/dpu_trace.h"
+          if [ -f "$DPU_TRACE" ]; then
+            sed -i 's|#define TRACE_INCLUDE_PATH.*|#define TRACE_INCLUDE_PATH ../../drivers/gpu/drm/msm/disp/dpu1|' "$DPU_TRACE"
+            echo "Patched $DPU_TRACE:"
+            grep -n "TRACE_INCLUDE_PATH" "$DPU_TRACE" || true
+          fi
+
+          # 3. Tambahin include path di Makefile MSM biar aman
+          MSM_MK="drivers/gpu/drm/msm/Makefile"
+          if [ -f "$MSM_MK" ] && ! grep -q "disp/dpu1" "$MSM_MK"; then
+            echo 'ccflags-y += -I$(srctree)/drivers/gpu/drm/msm -I$(srctree)/drivers/gpu/drm/msm/disp/dpu1' >> "$MSM_MK"
+            echo "Patched $MSM_MK"
           fi
 
       - name: Generate defconfig
         run: |
           export PATH="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
-          # Gunakan ld.lld dari NDK untuk semua build
           LLD_PATH="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/ld.lld"
           COMMON="ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- LD=$LLD_PATH AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip"
 
