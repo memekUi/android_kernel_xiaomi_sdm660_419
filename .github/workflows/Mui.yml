@@ -29,7 +29,7 @@ jobs:
 
       - name: Patch and Download missing headers
         run: |
-          # 0. Download dsi.xml.h dengan wget + verifikasi ukuran file
+          # 0. Download dsi.xml.h
           DSI_XML_URL="https://raw.githubusercontent.com/xanmod/linux/8f59ee9a570c2e9dec2b934d924264a64230d5d0/drivers/gpu/drm/msm/dsi/dsi.xml.h"
           mkdir -p drivers/gpu/drm/msm/dsi
           wget -q --retry-connrefused --tries=3 -O drivers/gpu/drm/msm/dsi/dsi.xml.h "$DSI_XML_URL"
@@ -40,7 +40,43 @@ jobs:
             echo "ERROR: dsi.xml.h kosong atau gagal diunduh!"
             exit 1
           fi
-          echo "dsi.xml.h OK, ukuran: $(wc -c < drivers/gpu/drm/msm/dsi/dsi.xml.h) bytes"
+
+          # 0b. Tambahkan definisi register yang hilang (fallback)
+          cat >> drivers/gpu/drm/msm/dsi/dsi.xml.h << 'EOF'
+
+          /* Fallback definitions for older DSI register names */
+          #ifndef REG_DSI_CMD_MDP_STREAM_CTRL
+          #define REG_DSI_CMD_MDP_STREAM_CTRL 0x00000054
+          #endif
+          #ifndef REG_DSI_CMD_MDP_STREAM_TOTAL
+          #define REG_DSI_CMD_MDP_STREAM_TOTAL 0x00000058
+          #endif
+          #ifndef DSI_CMD_MDP_STREAM_CTRL_DATA_TYPE__MASK
+          #define DSI_CMD_MDP_STREAM_CTRL_DATA_TYPE__MASK 0x0000003f
+          #endif
+          #ifndef DSI_CMD_MDP_STREAM_CTRL_DATA_TYPE__SHIFT
+          #define DSI_CMD_MDP_STREAM_CTRL_DATA_TYPE__SHIFT 0
+          #endif
+          #ifndef DSI_CMD_MDP_STREAM_CTRL_VIRTUAL_CHANNEL__MASK
+          #define DSI_CMD_MDP_STREAM_CTRL_VIRTUAL_CHANNEL__MASK 0x00000300
+          #endif
+          #ifndef DSI_CMD_MDP_STREAM_CTRL_VIRTUAL_CHANNEL__SHIFT
+          #define DSI_CMD_MDP_STREAM_CTRL_VIRTUAL_CHANNEL__SHIFT 8
+          #endif
+          #ifndef DSI_CMD_MDP_STREAM_TOTAL_H_TOTAL__MASK
+          #define DSI_CMD_MDP_STREAM_TOTAL_H_TOTAL__MASK 0x00000fff
+          #endif
+          #ifndef DSI_CMD_MDP_STREAM_TOTAL_H_TOTAL__SHIFT
+          #define DSI_CMD_MDP_STREAM_TOTAL_H_TOTAL__SHIFT 0
+          #endif
+          #ifndef DSI_CMD_MDP_STREAM_TOTAL_V_TOTAL__MASK
+          #define DSI_CMD_MDP_STREAM_TOTAL_V_TOTAL__MASK 0x0fff0000
+          #endif
+          #ifndef DSI_CMD_MDP_STREAM_TOTAL_V_TOTAL__SHIFT
+          #define DSI_CMD_MDP_STREAM_TOTAL_V_TOTAL__SHIFT 16
+          #endif
+          EOF
+          echo "Added fallback register definitions."
 
           # 1. Fix vDSO linking
           VDSO_MK="arch/arm64/kernel/vdso/Makefile"
@@ -75,11 +111,9 @@ jobs:
           if [ -f "$MSM_MK" ]; then
             if ! grep -q "drivers/gpu/drm/msm/dsi" "$MSM_MK"; then
               echo 'ccflags-y += -I$(srctree)/drivers/gpu/drm/msm/dsi' >> "$MSM_MK"
-              echo "Patched $MSM_MK (DSI include path)"
             fi
             if ! grep -q "disp/dpu1" "$MSM_MK"; then
               echo 'ccflags-y += -I$(srctree)/drivers/gpu/drm/msm/disp/dpu1' >> "$MSM_MK"
-              echo "Patched $MSM_MK (DPU include path)"
             fi
           fi
 
@@ -95,7 +129,6 @@ jobs:
             DEF=whyred-perf_defconfig
           else
             echo "Defconfig whyred tidak ditemukan!"
-            find arch/arm64/configs -iname "*whyred*"
             exit 1
           fi
           echo "Using defconfig: $DEF"
