@@ -58,7 +58,7 @@ jobs:
             echo "Patched $MSM_DRV"
           fi
 
-          # 5. Tambahin include path di Makefile MSM
+          # 5. Include path di Makefile MSM
           MSM_MK="drivers/gpu/drm/msm/Makefile"
           if [ -f "$MSM_MK" ]; then
             if ! grep -q "drivers/gpu/drm/msm/dsi" "$MSM_MK"; then
@@ -68,6 +68,30 @@ jobs:
               echo 'ccflags-y += -I$(srctree)/drivers/gpu/drm/msm/disp/dpu1' >> "$MSM_MK"
             fi
           fi
+
+          # 6. Fix camera_v2-legacy include: <msm_camera_tz_util.h> -> "msm_camera_tz_util.h"
+          for CAM_FILE in \
+            drivers/media/platform/msm/camera_v2-legacy/common/cam_smmu_api.c \
+            drivers/media/platform/msm/camera_v2/common/cam_smmu_api.c; do
+            if [ -f "$CAM_FILE" ]; then
+              sed -i 's|#include <msm_camera_tz_util.h>|#include "msm_camera_tz_util.h"|' "$CAM_FILE"
+              echo "Patched $CAM_FILE"
+            fi
+          done
+
+          # 7. Tambahin include path camera_v2-legacy/common ke Makefile-nya
+          for CAM_MK in \
+            drivers/media/platform/msm/camera_v2-legacy/Makefile \
+            drivers/media/platform/msm/camera_v2-legacy/common/Makefile \
+            drivers/media/platform/msm/camera_v2/Makefile \
+            drivers/media/platform/msm/camera_v2/common/Makefile; do
+            if [ -f "$CAM_MK" ]; then
+              if ! grep -q "camera_v2-legacy/common" "$CAM_MK"; then
+                echo 'ccflags-y += -I$(srctree)/drivers/media/platform/msm/camera_v2-legacy/common' >> "$CAM_MK"
+                echo "Patched $CAM_MK (camera legacy include path)"
+              fi
+            fi
+          done
 
       - name: Generate defconfig
         run: |
@@ -86,7 +110,7 @@ jobs:
           fi
           echo "Using defconfig: $DEF"
 
-          # In-tree build (tanpa O=out)
+          # In-tree build
           make $COMMON $DEF
 
           ./scripts/config --file .config \
@@ -123,16 +147,12 @@ jobs:
           REL_DTB="${REL_DTS%.dts}.dtb"
           echo "DTB target: $REL_DTB"
 
-          # Generate dsi.xml.h dari dsi.xml terlebih dahulu biar gak kena race/not found
+          # Generate dsi.xml.h dulu
           echo "=== Generate dsi.xml.h ==="
           make $COMMON KCFLAGS="$KCFLAGS" -j$(nproc) drivers/gpu/drm/msm/dsi/dsi.xml.h || true
           if [ -f drivers/gpu/drm/msm/dsi/dsi.xml.h ]; then
-            echo "dsi.xml.h generated:"
-            ls -lh drivers/gpu/drm/msm/dsi/dsi.xml.h
-            # Copy juga ke phy/ buat dsi_phy_28nm.c
             cp -f drivers/gpu/drm/msm/dsi/dsi.xml.h drivers/gpu/drm/msm/dsi/phy/dsi.xml.h
-          else
-            echo "dsi.xml.h tidak ke-generate, coba cari manual..."
+            echo "dsi.xml.h OK"
           fi
 
           echo "=== Build Image.gz + DTB ==="
