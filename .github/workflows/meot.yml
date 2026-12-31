@@ -1,0 +1,189 @@
+name: meotnon
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex \
+            g++-multilib gcc-multilib git gnupg gperf libncurses5-dev \
+            libssl-dev python3 rsync unzip zip libelf-dev cpio kmod \
+            device-tree-compiler
+
+      - name: Setup NDK r27d (Clang)
+        run: |
+          wget -q https://dl.google.com/android/repository/android-ndk-r27d-linux.zip
+          unzip -q android-ndk-r27d-linux.zip
+          echo "ANDROID_NDK=$PWD/android-ndk-r27d" >> $GITHUB_ENV
+          echo "$PWD/android-ndk-r27d/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_PATH
+
+      - name: Generate defconfig
+        run: |
+          if [ -f arch/arm64/configs/vendor/whyred-perf_defconfig ]; then
+            DEF=vendor/whyred-perf_defconfig
+          elif [ -f arch/arm64/configs/whyred-perf_defconfig ]; then
+            DEF=whyred-perf_defconfig
+          else
+            echo "Defconfig whyred tidak ditemukan!"
+            find arch/arm64/configs -iname "*whyred*"
+            exit 1
+          fi
+          echo "Using defconfig: $DEF"
+          make O=out ARCH=arm64 $DEF
+          ./scripts/config --file out/.config --disable WERROR || true
+          make O=out ARCH=arm64 olddefconfig
+
+          echo "=== Check critical config ==="
+          grep -E "CONFIG_CMDLINE|CONFIG_MMC_SDHCI_MSM|CONFIG_DRM_MSM|CONFIG_EXT4_FS|CONFIG_F2FS_FS|CONFIG_DM_VERITY|CONFIG_ANDROID_BINDER_IPC|CONFIG_BLK_DEV_INITRD|CONFIG_RD_GZIP|CONFIG_PSTORE" out/.config || true
+
+      - name: Build Kernel + DTB
+        run: |
+          export PATH="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+
+          # Cari file DTS whyred
+          WHYRED_DTS=$(find arch/arm64/boot/dts -iname "*whyred*.dts" | head -n 1)
+          echo "Found whyred dts: $WHYRED_DTS"
+
+          make O=out ARCH=arm64 \
+            CC=clang CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            KCFLAGS="-Wno-error -Wno-implicit-function-declaration -Wno-int-conversion" \
+            -j$(nproc) Image.gz dtbs || true
+
+          # Kalau dtbs gagal karena board lain, compile DTS whyred langsung
+          if [ -z "$(find out/arch/arm64/boot/dts -iname '*whyred*.dtb' | head -n 1)" ] && [ -n "$WHYRED_DTS" ]; then
+            REL_DTS=${WHYRED_DTS#arch/arm64/boot/dts/}
+            REL_DTB="${REL_DTS%.dts}.dtb"
+            echo "Fallback build dtb: $REL_DTB"
+            make O=out ARCH=arm64 \
+              CC=clang CLANG_TRIPLE=aarch64-linux-gnu- \
+              CROSS_COMPILE=aarch64-linux-gnu- \
+              KCFLAGS="-Wno-error -Wno-implicit-function-declaration -Wno-int-conversion" \
+              -j$(nproc) "$REL_DTB"
+          fi
+
+          if [ ! -f out/arch/arm64/boot/Image.gz ] && [ -f out/arch/arm64/boot/Image ]; then
+            gzip -c out/arch/arm64/boot/Image > out/arch/arm64/boot/Image.gz
+          fi
+
+          ls -lh out/arch/arm64/boot/Image.gz
+          echo "=== DTB results ==="
+          find out/arch/arm64/boot/dts -iname "*whyred*.dtb" -o -iname "*sdm660*.dtb" -o -iname "*sdm636*.dtb"
+
+      - name: Setup magiskboot
+        run: |
+          wget -q https://github.com/topjohnwu/Magisk/releases/download/v27.0/Magisk-v27.0.apk
+          unzip -j Magisk-v27.0.apk "lib/x86_64/libmagiskboot.so" -d .
+          mv libmagiskboot.so magiskboot
+          chmod +x magiskboot
+
+      - name: Repack boot.img non-dynamic
+        run: |
+          set -e
+          rm -rf work && mkdir -p work
+          tar -xzf boot.tar.gz -C work
+          if [ ! -f work/boot.img ] && [ -f work/BOOT.emmc.win ]; then
+            mv work/BOOT.emmc.win work/boot.img
+          fi
+
+          cd work
+          ../magiskboot unpack boot.img
+          ls -lh kernel kernel_dtb ramdisk.cpio
+          cp kernel_dtb stock_kernel_dtb
+
+          DTB=$(find ../out/arch/arm64/boot/dts -iname "*whyred*.dtb" | head -n 1)
+          if [ -z "$DTB" ]; then
+            DTB=$(find ../out/arch/arm64/boot/dts -iname "*sdm660*.dtb" | head -n 1)
+          fi
+          echo "Using DTB: $DTB"
+          ls -lh "$DTB"
+
+          cat > ../qcdt_tool.py << 'PYEOF'
+          import sys, struct
+          FDT_MAGIC = b"\xd0\x0d\xfe\xed"
+          def u32(b,o): return struct.unpack_from("<I",b,o)[0]
+          def p32(b,o,v): struct.pack_into("<I",b,o,v)
+          def parse_qcdt(data):
+              if data[:4] != b"QCDT": return None
+              ver=u32(data,4); num=u32(data,8); fdt_off=data.find(FDT_MAGIC)
+              hl=es=None
+              for h in (16,12):
+                  if fdt_off > h and (fdt_off-h)%num==0:
+                      e=(fdt_off-h)//num
+                      if e>=16: hl,es=h,e; break
+              entries=[]
+              for i in range(num):
+                  eo=hl+i*es
+                  off=u32(data,eo+es-8); sz=u32(data,eo+es-4)
+                  entries.append((eo,off,sz))
+              return ver,num,hl,es,entries
+          def extract_first(data,out):
+              q=parse_qcdt(data)
+              fdt=data[q[4][0][1]:q[4][0][1]+q[4][0][2]] if q else data
+              open(out,"wb").write(fdt); print(f"FDT -> {out} ({len(fdt)}B)")
+          def wrap_qcdt(stock,new_fdt,out):
+              data=open(stock,"rb").read(); q=parse_qcdt(data)
+              ver,num,hl,es,entries=q; table_end=hl+num*es
+              prefix=bytearray(data[:table_end]); nf=open(new_fdt,"rb").read()
+              offset=(table_end+4095)&~4095; total=offset+len(nf)
+              for i in range(num):
+                  eo=hl+i*es; p32(prefix,eo+es-8,offset); p32(prefix,eo+es-4,len(nf))
+              if hl==16: p32(prefix,12,total)
+              out_b=bytearray(prefix); out_b.extend(b"\x00"*(offset-len(out_b))); out_b.extend(nf)
+              open(out,"wb").write(out_b); print(f"QCDT wrapped -> {out} ({len(out_b)}B)")
+          def inject_ids(stock_dts,target_dts,out_dts):
+              props=[]
+              for l in open(stock_dts):
+                  s=l.strip()
+                  if s.startswith(("qcom,msm-id","qcom,board-id","qcom,pmic-id")): props.append(l.rstrip())
+              out=[]; ins=False; have=open(target_dts).read()
+              for l in open(target_dts).read().splitlines():
+                  out.append(l)
+                  if not ins and l.strip()=="/ {":
+                      for p in props:
+                          if p.strip().split("=")[0].strip() not in have: out.append(p)
+                      ins=True
+              open(out_dts,"w").write("\n".join(out)+"\n"); print(f"Injected: {props}")
+          cmd=sys.argv[1]
+          if cmd=="extract": extract_first(open(sys.argv[2],"rb").read(), sys.argv[3])
+          elif cmd=="wrap": wrap_qcdt(sys.argv[2],sys.argv[3],sys.argv[4])
+          elif cmd=="inject": inject_ids(sys.argv[2],sys.argv[3],sys.argv[4])
+          PYEOF
+
+          python3 ../qcdt_tool.py extract stock_kernel_dtb stock_first.dtb
+          dtc -I dtb -O dts stock_first.dtb > stock_first.dts 2>/dev/null || true
+          dtc -I dtb -O dts "$DTB" > 419.dts 2>/dev/null || true
+
+          python3 ../qcdt_tool.py inject stock_first.dts 419.dts 419_ids.dts
+          dtc -I dts -O dtb -o 419_ids.dtb 419_ids.dts
+
+          if head -c 4 stock_kernel_dtb | grep -q "QCDT"; then
+            python3 ../qcdt_tool.py wrap stock_kernel_dtb 419_ids.dtb 419_qcdt.dtb
+          else
+            cp 419_ids.dtb 419_qcdt.dtb
+          fi
+          ls -lh 419_qcdt.dtb
+
+          cp ../out/arch/arm64/boot/Image.gz kernel
+          cp 419_qcdt.dtb kernel_dtb
+          ../magiskboot repack boot.img new-boot-419-nondyn.img
+          ls -lh new-boot-419-nondyn.img
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-419-nondyn
+          path: |
+            work/new-boot-419-nondyn.img
+            work/419.dts
+            work/stock_first.dts
