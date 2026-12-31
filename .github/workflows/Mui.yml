@@ -41,77 +41,102 @@ jobs:
             exit 1
           fi
 
-          # 0b. Tambahkan definisi register fallback untuk dsi_host.c
+          # 0b. Tambahkan definisi register 28nm PHY yang hilang (fallback)
           cat >> drivers/gpu/drm/msm/dsi/dsi.xml.h << 'EOF'
 
-          /* Fallback definitions for older DSI register names */
-          #ifndef REG_DSI_CMD_MDP_STREAM_CTRL
-          #define REG_DSI_CMD_MDP_STREAM_CTRL 0x00000054
+          /* Fallback definitions for 28nm DSI PHY registers */
+          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_0
+          #define REG_DSI_28nm_PHY_TIMING_CTRL_0 0x00000140
           #endif
-          #ifndef REG_DSI_CMD_MDP_STREAM_TOTAL
-          #define REG_DSI_CMD_MDP_STREAM_TOTAL 0x00000058
+          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_1
+          #define REG_DSI_28nm_PHY_TIMING_CTRL_1 0x00000144
           #endif
-          #ifndef DSI_CMD_MDP_STREAM_CTRL_DATA_TYPE__MASK
-          #define DSI_CMD_MDP_STREAM_CTRL_DATA_TYPE__MASK 0x0000003f
+          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_2
+          #define REG_DSI_28nm_PHY_TIMING_CTRL_2 0x00000148
           #endif
-          #ifndef DSI_CMD_MDP_STREAM_CTRL_DATA_TYPE__SHIFT
-          #define DSI_CMD_MDP_STREAM_CTRL_DATA_TYPE__SHIFT 0
+          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_3
+          #define REG_DSI_28nm_PHY_TIMING_CTRL_3 0x0000014c
           #endif
-          #ifndef DSI_CMD_MDP_STREAM_CTRL_VIRTUAL_CHANNEL__MASK
-          #define DSI_CMD_MDP_STREAM_CTRL_VIRTUAL_CHANNEL__MASK 0x00000300
+          #ifndef DSI_28nm_PHY_TIMING_CTRL_3_CLK_ZERO_8
+          #define DSI_28nm_PHY_TIMING_CTRL_3_CLK_ZERO_8 0x00000001
           #endif
-          #ifndef DSI_CMD_MDP_STREAM_CTRL_VIRTUAL_CHANNEL__SHIFT
-          #define DSI_CMD_MDP_STREAM_CTRL_VIRTUAL_CHANNEL__SHIFT 8
+          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_4
+          #define REG_DSI_28nm_PHY_TIMING_CTRL_4 0x00000150
           #endif
-          #ifndef DSI_CMD_MDP_STREAM_TOTAL_H_TOTAL__MASK
-          #define DSI_CMD_MDP_STREAM_TOTAL_H_TOTAL__MASK 0x00000fff
+          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_5
+          #define REG_DSI_28nm_PHY_TIMING_CTRL_5 0x00000154
           #endif
-          #ifndef DSI_CMD_MDP_STREAM_TOTAL_H_TOTAL__SHIFT
-          #define DSI_CMD_MDP_STREAM_TOTAL_H_TOTAL__SHIFT 0
+          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_6
+          #define REG_DSI_28nm_PHY_TIMING_CTRL_6 0x00000158
           #endif
-          #ifndef DSI_CMD_MDP_STREAM_TOTAL_V_TOTAL__MASK
-          #define DSI_CMD_MDP_STREAM_TOTAL_V_TOTAL__MASK 0x0fff0000
+          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_7
+          #define REG_DSI_28nm_PHY_TIMING_CTRL_7 0x0000015c
           #endif
-          #ifndef DSI_CMD_MDP_STREAM_TOTAL_V_TOTAL__SHIFT
-          #define DSI_CMD_MDP_STREAM_TOTAL_V_TOTAL__SHIFT 16
+          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_8
+          #define REG_DSI_28nm_PHY_TIMING_CTRL_8 0x00000160
+          #endif
+          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_9
+          #define REG_DSI_28nm_PHY_TIMING_CTRL_9 0x00000164
+          #endif
+          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_10
+          #define REG_DSI_28nm_PHY_TIMING_CTRL_10 0x00000168
+          #endif
+          #ifndef REG_DSI_28nm_PHY_TIMING_CTRL_11
+          #define REG_DSI_28nm_PHY_TIMING_CTRL_11 0x0000016c
+          #endif
+          #ifndef REG_DSI_28nm_PHY_REGULATOR_CTRL_0
+          #define REG_DSI_28nm_PHY_REGULATOR_CTRL_0 0x00000000
+          #endif
+          #ifndef REG_DSI_28nm_PHY_REGULATOR_CTRL_1
+          #define REG_DSI_28nm_PHY_REGULATOR_CTRL_1 0x00000004
+          #endif
+          #ifndef REG_DSI_28nm_PHY_REGULATOR_CTRL_2
+          #define REG_DSI_28nm_PHY_REGULATOR_CTRL_2 0x00000008
+          #endif
+          #ifndef REG_DSI_28nm_PHY_REGULATOR_CTRL_3
+          #define REG_DSI_28nm_PHY_REGULATOR_CTRL_3 0x0000000c
+          #endif
+          #ifndef REG_DSI_28nm_PHY_REGULATOR_CTRL_4
+          #define REG_DSI_28nm_PHY_REGULATOR_CTRL_4 0x00000010
+          #endif
+          #ifndef REG_DSI_28nm_PHY_REGULATOR_CTRL_5
+          #define REG_DSI_28nm_PHY_REGULATOR_CTRL_5 0x00000014
+          #endif
+          #ifndef REG_DSI_28nm_PHY_REGULATOR_CAL_PWR_CFG
+          #define REG_DSI_28nm_PHY_REGULATOR_CAL_PWR_CFG 0x00000018
           #endif
           EOF
 
-          # 0c. Copy dsi.xml.h ke folder phy/ karena dsi_phy_28nm.c ada di subfolder phy/
+          # 0c. Copy dsi.xml.h ke folder phy/
           mkdir -p drivers/gpu/drm/msm/dsi/phy
           cp drivers/gpu/drm/msm/dsi/dsi.xml.h drivers/gpu/drm/msm/dsi/phy/dsi.xml.h
-          echo "Copied dsi.xml.h to phy/ folder:"
-          ls -lh drivers/gpu/drm/msm/dsi/phy/dsi.xml.h
+          echo "Copied dsi.xml.h to phy/ folder."
 
           # 1. Fix vDSO linking
           VDSO_MK="arch/arm64/kernel/vdso/Makefile"
           if [ -f "$VDSO_MK" ]; then
             sed -i 's/\$(CC)/\$(LD)/g' "$VDSO_MK"
-            echo "Patched $VDSO_MK"
           fi
 
           # 2. Fix TRACE_INCLUDE_PATH dpu_trace.h
           DPU_TRACE="drivers/gpu/drm/msm/disp/dpu1/dpu_trace.h"
           if [ -f "$DPU_TRACE" ]; then
             sed -i 's|#define TRACE_INCLUDE_PATH.*|#define TRACE_INCLUDE_PATH ../../drivers/gpu/drm/msm/disp/dpu1|' "$DPU_TRACE"
-            echo "Patched $DPU_TRACE"
           fi
 
-          # 3. Fix DSI PHY include: dsi_phy.h -> ../dsi.h
+          # 3. Fix DSI PHY include
           DSI_PHY_H="drivers/gpu/drm/msm/dsi/phy/dsi_phy.h"
           if [ -f "$DSI_PHY_H" ]; then
             sed -i 's|#include "dsi.h"|#include "../dsi.h"|' "$DSI_PHY_H"
-            echo "Patched $DSI_PHY_H"
           fi
 
-          # 4. Fix strnstr call in msm_drv.c
+          # 4. Fix strnstr call
           MSM_DRV="drivers/gpu/drm/msm/msm_drv.c"
           if [ -f "$MSM_DRV" ]; then
             sed -i -E 's/strnstr\(dev_name\(dev\), "mdp"\)/strnstr(dev_name(dev), "mdp", strlen("mdp"))/g' "$MSM_DRV"
-            echo "Patched $MSM_DRV"
           fi
 
-          # 5. Tambahin include path di Makefile MSM
+          # 5. Include path di Makefile MSM
           MSM_MK="drivers/gpu/drm/msm/Makefile"
           if [ -f "$MSM_MK" ]; then
             if ! grep -q "drivers/gpu/drm/msm/dsi" "$MSM_MK"; then
