@@ -20,17 +20,30 @@ jobs:
             libelf-dev cpio kmod device-tree-compiler \
             gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
 
-      - name: Setup NDK r27d (Clang)
+      - name: Setup NDK r27d (Clang/LLD)
         run: |
           wget -q https://dl.google.com/android/repository/android-ndk-r27d-linux.zip
           unzip -q android-ndk-r27d-linux.zip
           echo "ANDROID_NDK=$PWD/android-ndk-r27d" >> $GITHUB_ENV
           echo "$PWD/android-ndk-r27d/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_PATH
 
+      - name: Patch vDSO Makefile to use LD
+        run: |
+          VDso_MAKEFILE="arch/arm64/kernel/vdso/Makefile"
+          if [ -f "$VDso_MAKEFILE" ]; then
+            sed -i 's/\$(CC)/\$(LD)/g' "$VDso_MAKEFILE"
+            echo "Patched $VDso_MAKEFILE"
+            grep -n "LD" "$VDso_MAKEFILE" | head -n 5 || true
+          else
+            echo "Makefile vdso tidak ditemukan!"
+          fi
+
       - name: Generate defconfig
         run: |
           export PATH="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
-          COMMON="ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- LD=aarch64-linux-gnu-ld AR=aarch64-linux-gnu-ar NM=aarch64-linux-gnu-nm OBJCOPY=aarch64-linux-gnu-objcopy OBJDUMP=aarch64-linux-gnu-objdump STRIP=aarch64-linux-gnu-strip"
+          # Gunakan ld.lld dari NDK untuk semua build
+          LLD_PATH="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/ld.lld"
+          COMMON="ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- LD=$LLD_PATH AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip"
 
           if [ -f arch/arm64/configs/vendor/whyred-perf_defconfig ]; then
             DEF=vendor/whyred-perf_defconfig
@@ -65,7 +78,8 @@ jobs:
       - name: Build Kernel + DTB + Modules
         run: |
           export PATH="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
-          COMMON="ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- LD=aarch64-linux-gnu-ld AR=aarch64-linux-gnu-ar NM=aarch64-linux-gnu-nm OBJCOPY=aarch64-linux-gnu-objcopy OBJDUMP=aarch64-linux-gnu-objdump STRIP=aarch64-linux-gnu-strip"
+          LLD_PATH="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/ld.lld"
+          COMMON="ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- LD=$LLD_PATH AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip"
           KCFLAGS="-Wno-error -Wno-unknown-warning-option -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-incompatible-function-pointer-types"
 
           WHYRED_DTS=$(find arch/arm64/boot/dts -iname "*whyred*.dts" | head -n 1)
