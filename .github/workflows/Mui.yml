@@ -44,7 +44,7 @@ jobs:
             echo "Patched $DPU_TRACE"
           fi
 
-          # 3. Fix DSI PHY include: dsi_phy.h -> ../dsi.h
+          # 3. Fix DSI PHY include
           DSI_PHY_H="drivers/gpu/drm/msm/dsi/phy/dsi_phy.h"
           if [ -f "$DSI_PHY_H" ]; then
             sed -i 's|#include "dsi.h"|#include "../dsi.h"|' "$DSI_PHY_H"
@@ -69,7 +69,7 @@ jobs:
             fi
           fi
 
-          # 6. Fix camera_v2-legacy include: <msm_camera_tz_util.h> -> "msm_camera_tz_util.h"
+          # 6. Fix camera_v2-legacy include <msm_camera_tz_util.h>
           for CAM_FILE in \
             drivers/media/platform/msm/camera_v2-legacy/common/cam_smmu_api.c \
             drivers/media/platform/msm/camera_v2/common/cam_smmu_api.c; do
@@ -79,7 +79,7 @@ jobs:
             fi
           done
 
-          # 7. Tambahin include path camera_v2-legacy/common ke Makefile-nya
+          # 7. Include path camera_v2-legacy/common ke Makefile
           for CAM_MK in \
             drivers/media/platform/msm/camera_v2-legacy/Makefile \
             drivers/media/platform/msm/camera_v2-legacy/common/Makefile \
@@ -92,6 +92,14 @@ jobs:
               fi
             fi
           done
+
+          # 8. Fix include msm_isp.h di trace event msm_cam-legacy.h
+          CAM_TRACE_HEADER="include/trace/events/msm_cam-legacy.h"
+          if [ -f "$CAM_TRACE_HEADER" ]; then
+            sed -i 's|#include "msm_isp.h"|#include "../../../drivers/media/platform/msm/camera_v2-legacy/isp/msm_isp.h"|' "$CAM_TRACE_HEADER"
+            echo "Patched $CAM_TRACE_HEADER:"
+            grep -n "msm_isp.h" "$CAM_TRACE_HEADER" || true
+          fi
 
       - name: Generate defconfig
         run: |
@@ -110,7 +118,6 @@ jobs:
           fi
           echo "Using defconfig: $DEF"
 
-          # In-tree build
           make $COMMON $DEF
 
           ./scripts/config --file .config \
@@ -147,7 +154,6 @@ jobs:
           REL_DTB="${REL_DTS%.dts}.dtb"
           echo "DTB target: $REL_DTB"
 
-          # Generate dsi.xml.h dulu
           echo "=== Generate dsi.xml.h ==="
           make $COMMON KCFLAGS="$KCFLAGS" -j$(nproc) drivers/gpu/drm/msm/dsi/dsi.xml.h || true
           if [ -f drivers/gpu/drm/msm/dsi/dsi.xml.h ]; then
