@@ -1,0 +1,171 @@
+name: Build 4.19 Whyred Non-Dynamic
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex \
+            git gnupg gperf libncurses5-dev libssl-dev python3 rsync unzip zip \
+            libelf-dev cpio kmod device-tree-compiler \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+
+      - name: Setup NDK r27d (Clang)
+        run: |
+          wget -q https://dl.google.com/android/repository/android-ndk-r27d-linux.zip
+          unzip -q android-ndk-r27d-linux.zip
+          echo "ANDROID_NDK=$PWD/android-ndk-r27d" >> $GITHUB_ENV
+          echo "$PWD/android-ndk-r27d/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_PATH
+
+      - name: Generate defconfig
+        run: |
+          export PATH="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          COMMON="ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- LD=aarch64-linux-gnu-ld AR=aarch64-linux-gnu-ar NM=aarch64-linux-gnu-nm OBJCOPY=aarch64-linux-gnu-objcopy OBJDUMP=aarch64-linux-gnu-objdump STRIP=aarch64-linux-gnu-strip"
+
+          if [ -f arch/arm64/configs/vendor/whyred-perf_defconfig ]; then
+            DEF=vendor/whyred-perf_defconfig
+          elif [ -f arch/arm64/configs/whyred-perf_defconfig ]; then
+            DEF=whyred-perf_defconfig
+          else
+            echo "Defconfig whyred tidak ditemukan!"
+            find arch/arm64/configs -iname "*whyred*"
+            exit 1
+          fi
+          echo "Using defconfig: $DEF"
+
+          make O=out $COMMON $DEF
+
+          ./scripts/config --file out/.config \
+            --disable LTO_CLANG --disable LTO --disable CFI_CLANG --disable CFI_PERMISSIVE \
+            --disable WERROR \
+            --enable CMDLINE_EXTEND --disable CMDLINE_FORCE \
+            --enable PSTORE --enable PSTORE_RAM --enable PSTORE_CONSOLE --enable PSTORE_PMSG \
+            --enable FB --enable FB_SIMPLE --enable VT --enable VT_CONSOLE \
+            --enable HW_CONSOLE --enable DUMMY_CONSOLE --enable FRAMEBUFFER_CONSOLE --enable FONT_8x16 \
+            --enable EXT4_FS --enable F2FS_FS \
+            --enable MMC --enable MMC_BLOCK --enable MMC_SDHCI --enable MMC_SDHCI_MSM \
+            --enable DRM --enable DRM_MSM \
+            --enable BLK_DEV_INITRD --enable RD_GZIP --enable ANDROID_BINDER_IPC --enable DEVTMPFS --enable TMPFS || true
+
+          make O=out $COMMON olddefconfig
+
+          echo "=== Check critical config ==="
+          grep -E "CONFIG_CMDLINE|CONFIG_LTO|CONFIG_CFI|CONFIG_FB_SIMPLE|CONFIG_FRAMEBUFFER_CONSOLE|CONFIG_VT=|CONFIG_VT_CONSOLE|CONFIG_PSTORE|CONFIG_MMC_SDHCI_MSM|CONFIG_DRM_MSM" out/.config || true
+
+      - name: Build Kernel + DTB + Modules
+        run: |
+          export PATH="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          COMMON="ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- LD=aarch64-linux-gnu-ld AR=aarch64-linux-gnu-ar NM=aarch64-linux-gnu-nm OBJCOPY=aarch64-linux-gnu-objcopy OBJDUMP=aarch64-linux-gnu-objdump STRIP=aarch64-linux-gnu-strip"
+          KCFLAGS="-Wno-error -Wno-unknown-warning-option -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-incompatible-function-pointer-types"
+
+          WHYRED_DTS=$(find arch/arm64/boot/dts -iname "*whyred*.dts" | head -n 1)
+          echo "Found whyred dts: $WHYRED_DTS"
+          if [ -z "$WHYRED_DTS" ]; then
+            echo "DTS whyred tidak ditemukan!"
+            exit 1
+          fi
+          REL_DTS=${WHYRED_DTS#arch/arm64/boot/dts/}
+          REL_DTB="${REL_DTS%.dts}.dtb"
+          echo "DTB target: $REL_DTB"
+
+          make O=out $COMMON KCFLAGS="$KCFLAGS" -j$(nproc) Image.gz "$REL_DTB"
+          make O=out $COMMON KCFLAGS="$KCFLAGS" -j$(nproc) modules || true
+
+          if [ ! -f out/arch/arm64/boot/Image.gz ] && [ -f out/arch/arm64/boot/Image ]; then
+            gzip -c out/arch/arm64/boot/Image > out/arch/arm64/boot/Image.gz
+          fi
+
+          echo "=== Output checks ==="
+          ls -lh out/arch/arm64/boot/Image.gz
+          find out/arch/arm64/boot/dts -iname "*whyred*.dtb"
+          mkdir -p out_modules
+          find out -name "*.ko" -exec cp -f {} out_modules/ \;
+          echo "Jumlah .ko: $(ls -1 out_modules/*.ko 2>/dev/null | wc -l)"
+
+      - name: Setup magiskboot
+        run: |
+          wget -q https://github.com/topjohnwu/Magisk/releases/download/v27.0/Magisk-v27.0.apk
+          unzip -j Magisk-v27.0.apk "lib/x86_64/libmagiskboot.so" -d .
+          mv libmagiskboot.so magiskboot
+          chmod +x magiskboot
+
+      - name: Repack boot.img non-dynamic
+        run: |
+          set -e
+          rm -rf work && mkdir -p work
+
+          tar -xzf boot.tar.gz -C work
+          if [ ! -f work/boot.img ] && [ -f work/BOOT.emmc.win ]; then
+            mv work/BOOT.emmc.win work/boot.img
+          fi
+
+          cd work
+          ../magiskboot unpack boot.img
+          ../magiskboot unpack -h boot.img
+          ls -lh kernel kernel_dtb ramdisk.cpio header
+
+          cp kernel_dtb stock_kernel_dtb
+          cp kernel stock_kernel
+
+          echo "=== Header sebelum edit ==="
+          cat header || true
+
+          if [ -f header ]; then
+            if grep -qi "^cmdline[[:space:]]*=" header; then
+              sed -i -E 's|^(cmdline[[:space:]]*=.*)|\1 console=tty0 fbcon=map:0 ignore_loglevel loglevel=8|I' header
+            fi
+          fi
+
+          echo "=== Header cmdline sesudah edit ==="
+          grep -i "cmdline" header || true
+
+          DTB=$(find ../out/arch/arm64/boot/dts -iname "*whyred*.dtb" | head -n 1)
+          echo "Using 4.19 DTB: $DTB"
+          ls -lh "$DTB"
+
+          python3 ../qcdt_tool.py extract stock_kernel_dtb stock_first.dtb
+          dtc -I dtb -O dts stock_first.dtb > stock_first.dts 2>/dev/null || true
+
+          dtc -I dtb -O dts "$DTB" > 419_raw.dts 2>/dev/null || true
+          python3 ../patch_419.py 419_raw.dts 419_patched.dts
+
+          echo "=== Cek hasil patch DTS ==="
+          grep -E "memory \{|reg = <0x00 0x80000000|ramoops|simple-framebuffer|0x9d400000|bootargs" 419_patched.dts | head -n 30 || true
+
+          dtc -I dts -O dtb -o 419_patched.dtb 419_patched.dts
+
+          python3 ../qcdt_tool.py inject stock_first.dts 419_patched.dts 419_ids.dts
+          dtc -I dts -O dtb -o 419_ids.dtb 419_ids.dts
+
+          if head -c 4 stock_kernel_dtb | grep -q "QCDT"; then
+            python3 ../qcdt_tool.py wrap stock_kernel_dtb 419_ids.dtb 419_qcdt.dtb
+          else
+            cp 419_ids.dtb 419_qcdt.dtb
+          fi
+          ls -lh 419_qcdt.dtb
+
+          echo "=== Repack 4.19 non-dynamic ==="
+          cp ../out/arch/arm64/boot/Image.gz kernel
+          cp 419_qcdt.dtb kernel_dtb
+          ../magiskboot repack boot.img new-boot-419-nondyn.img
+          ls -lh new-boot-419-nondyn.img
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-419-nondyn
+          path: |
+            work/new-boot-419-nondyn.img
+            work/419_patched.dts
+            work/stock_first.dts
+            out_modules/
