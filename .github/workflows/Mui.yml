@@ -27,8 +27,21 @@ jobs:
           echo "ANDROID_NDK=$PWD/android-ndk-r27d" >> $GITHUB_ENV
           echo "$PWD/android-ndk-r27d/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_PATH
 
-      - name: Patch vDSO, DPU trace, strnstr, and DSI include path
+      - name: Patch and Download missing headers
         run: |
+          # 0. Download dsi.xml.h dengan wget + verifikasi ukuran file
+          DSI_XML_URL="https://raw.githubusercontent.com/xanmod/linux/8f59ee9a570c2e9dec2b934d924264a64230d5d0/drivers/gpu/drm/msm/dsi/dsi.xml.h"
+          mkdir -p drivers/gpu/drm/msm/dsi
+          wget -q --retry-connrefused --tries=3 -O drivers/gpu/drm/msm/dsi/dsi.xml.h "$DSI_XML_URL"
+
+          echo "=== Verifikasi dsi.xml.h ==="
+          ls -lh drivers/gpu/drm/msm/dsi/dsi.xml.h
+          if [ ! -s drivers/gpu/drm/msm/dsi/dsi.xml.h ]; then
+            echo "ERROR: dsi.xml.h kosong atau gagal diunduh!"
+            exit 1
+          fi
+          echo "dsi.xml.h OK, ukuran: $(wc -c < drivers/gpu/drm/msm/dsi/dsi.xml.h) bytes"
+
           # 1. Fix vDSO linking
           VDSO_MK="arch/arm64/kernel/vdso/Makefile"
           if [ -f "$VDSO_MK" ]; then
@@ -47,8 +60,7 @@ jobs:
           DSI_PHY_H="drivers/gpu/drm/msm/dsi/phy/dsi_phy.h"
           if [ -f "$DSI_PHY_H" ]; then
             sed -i 's|#include "dsi.h"|#include "../dsi.h"|' "$DSI_PHY_H"
-            echo "Patched $DSI_PHY_H:"
-            grep -n "dsi.h" "$DSI_PHY_H" || true
+            echo "Patched $DSI_PHY_H"
           fi
 
           # 4. Fix strnstr call in msm_drv.c
@@ -56,6 +68,19 @@ jobs:
           if [ -f "$MSM_DRV" ]; then
             sed -i -E 's/strnstr\(dev_name\(dev\), "mdp"\)/strnstr(dev_name(dev), "mdp", strlen("mdp"))/g' "$MSM_DRV"
             echo "Patched $MSM_DRV"
+          fi
+
+          # 5. Tambahin include path di Makefile MSM
+          MSM_MK="drivers/gpu/drm/msm/Makefile"
+          if [ -f "$MSM_MK" ]; then
+            if ! grep -q "drivers/gpu/drm/msm/dsi" "$MSM_MK"; then
+              echo 'ccflags-y += -I$(srctree)/drivers/gpu/drm/msm/dsi' >> "$MSM_MK"
+              echo "Patched $MSM_MK (DSI include path)"
+            fi
+            if ! grep -q "disp/dpu1" "$MSM_MK"; then
+              echo 'ccflags-y += -I$(srctree)/drivers/gpu/drm/msm/disp/dpu1' >> "$MSM_MK"
+              echo "Patched $MSM_MK (DPU include path)"
+            fi
           fi
 
       - name: Generate defconfig
