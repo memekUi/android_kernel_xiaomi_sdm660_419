@@ -16,11 +16,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache curl flex \
-            git gnupg gperf libncurses5-dev \
-            libssl-dev python3 rsync unzip zip libelf-dev cpio kmod \
-            device-tree-compiler
+            git gnupg gperf libncurses5-dev libssl-dev python3 rsync unzip zip \
+            libelf-dev cpio kmod device-tree-compiler gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
 
-      - name: Setup NDK r27d (Clang)
+      - name: Setup NDK r27d (Clang/LLD)
         run: |
           wget -q https://dl.google.com/android/repository/android-ndk-r27d-linux.zip
           unzip -q android-ndk-r27d-linux.zip
@@ -30,7 +29,7 @@ jobs:
       - name: Generate defconfig
         run: |
           export PATH="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
-          COMMON="ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu-"
+          COMMON="ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip"
 
           if [ -f arch/arm64/configs/vendor/whyred-perf_defconfig ]; then
             DEF=vendor/whyred-perf_defconfig
@@ -44,17 +43,31 @@ jobs:
           echo "Using defconfig: $DEF"
 
           make O=out $COMMON $DEF
-          ./scripts/config --file out/.config --disable WERROR || true
+
+          sed -i '/CONFIG_LTO_CLANG/d; /CONFIG_LTO=/d; /CONFIG_CFI_CLANG/d; /CONFIG_CFI_PERMISSIVE/d' out/.config
+          ./scripts/config --file out/.config \
+            --disable LTO_CLANG --disable LTO --disable CFI_CLANG \
+            --disable WERROR \
+            --enable CMDLINE_EXTEND \
+            --disable CMDLINE_FORCE \
+            --enable PSTORE --enable PSTORE_RAM --enable PSTORE_CONSOLE --enable PSTORE_PMSG \
+            --enable FB --enable FB_SIMPLE --enable VT --enable VT_CONSOLE \
+            --enable HW_CONSOLE --enable DUMMY_CONSOLE --enable FRAMEBUFFER_CONSOLE --enable FONT_8x16 \
+            --enable EXT4_FS --enable F2FS_FS \
+            --enable MMC --enable MMC_BLOCK --enable MMC_SDHCI --enable MMC_SDHCI_MSM \
+            --enable DRM --enable DRM_MSM \
+            --enable BLK_DEV_INITRD --enable RD_GZIP --enable ANDROID_BINDER_IPC --enable DEVTMPFS --enable TMPFS || true
+
           make O=out $COMMON olddefconfig
 
           echo "=== Check critical config ==="
-          grep -E "CONFIG_CMDLINE|CONFIG_MMC_SDHCI_MSM|CONFIG_DRM_MSM|CONFIG_EXT4_FS|CONFIG_F2FS_FS|CONFIG_DM_VERITY|CONFIG_ANDROID_BINDER_IPC|CONFIG_BLK_DEV_INITRD|CONFIG_RD_GZIP|CONFIG_PSTORE" out/.config || true
+          grep -E "CONFIG_CMDLINE|CONFIG_LTO|CONFIG_FB_SIMPLE|CONFIG_FRAMEBUFFER_CONSOLE|CONFIG_VT=|CONFIG_VT_CONSOLE|CONFIG_PSTORE|CONFIG_MMC_SDHCI_MSM|CONFIG_DRM_MSM|CONFIG_EXT4_FS|CONFIG_F2FS_FS" out/.config || true
 
-      - name: Build Kernel + DTB
+      - name: Build Kernel + DTB + Modules
         run: |
           export PATH="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
-          COMMON="ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu-"
-          KCFLAGS="-Wno-error -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-incompatible-function-pointer-types -Wno-unknown-warning-option"
+          COMMON="ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip"
+          KCFLAGS="-Wno-error -Wno-unknown-warning-option -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-incompatible-function-pointer-types"
 
           WHYRED_DTS=$(find arch/arm64/boot/dts -iname "*whyred*.dts" | head -n 1)
           echo "Found whyred dts: $WHYRED_DTS"
@@ -62,24 +75,23 @@ jobs:
             echo "DTS whyred tidak ditemukan!"
             exit 1
           fi
-
           REL_DTS=${WHYRED_DTS#arch/arm64/boot/dts/}
           REL_DTB="${REL_DTS%.dts}.dtb"
           echo "DTB target: $REL_DTB"
 
-          echo "=== Build Image.gz ==="
-          make O=out $COMMON KCFLAGS="$KCFLAGS" -j$(nproc) Image.gz
+          echo "=== Build Image.gz + DTB + modules ==="
+          make O=out $COMMON KCFLAGS="$KCFLAGS" -j$(nproc) Image.gz "$REL_DTB" modules
 
           if [ ! -f out/arch/arm64/boot/Image.gz ] && [ -f out/arch/arm64/boot/Image ]; then
             gzip -c out/arch/arm64/boot/Image > out/arch/arm64/boot/Image.gz
           fi
 
-          echo "=== Build whyred DTB ==="
-          make O=out $COMMON KCFLAGS="$KCFLAGS" -j$(nproc) "$REL_DTB"
-
           echo "=== Output checks ==="
           ls -lh out/arch/arm64/boot/Image.gz
           find out/arch/arm64/boot/dts -iname "*whyred*.dtb"
+          mkdir -p out_modules
+          find out -name "*.ko" -exec cp -f {} out_modules/ \;
+          echo "Jumlah .ko: $(ls -1 out_modules/*.ko 2>/dev/null | wc -l)"
 
       - name: Setup magiskboot
         run: |
@@ -92,26 +104,9 @@ jobs:
         run: |
           set -e
           rm -rf work && mkdir -p work
-          tar -xzf boot.tar.gz -C work
-          if [ ! -f work/boot.img ] && [ -f work/BOOT.emmc.win ]; then
-            mv work/BOOT.emmc.win work/boot.img
-          fi
 
-          cd work
-          ../magiskboot unpack boot.img
-          ls -lh kernel kernel_dtb ramdisk.cpio
-          cp kernel_dtb stock_kernel_dtb
-          cp kernel stock_kernel
-
-          DTB=$(find ../out/arch/arm64/boot/dts -iname "*whyred*.dtb" | head -n 1)
-          if [ -z "$DTB" ]; then
-            echo "DTB hasil build tidak ditemukan!"
-            exit 1
-          fi
-          echo "Using 4.19 DTB: $DTB"
-          ls -lh "$DTB"
-
-          cat > ../qcdt_tool.py << 'PYEOF'
+          # Inline qcdt_tool.py di root repo (sementara)
+          cat > qcdt_tool.py << 'PYEOF'
           import sys, struct
           FDT_MAGIC = b"\xd0\x0d\xfe\xed"
           def u32(b,o): return struct.unpack_from("<I",b,o)[0]
@@ -167,11 +162,80 @@ jobs:
           elif cmd=="inject": inject_ids(sys.argv[2],sys.argv[3],sys.argv[4])
           PYEOF
 
+          tar -xzf boot.tar.gz -C work
+          if [ ! -f work/boot.img ] && [ -f work/BOOT.emmc.win ]; then
+            mv work/BOOT.emmc.win work/boot.img
+          fi
+
+          cd work
+          ../magiskboot unpack boot.img
+          ls -lh kernel kernel_dtb ramdisk.cpio
+          cp kernel_dtb stock_kernel_dtb
+          cp kernel stock_kernel
+
+          DTB=$(find ../out/arch/arm64/boot/dts -iname "*whyred*.dtb" | head -n 1)
+          echo "Using 4.19 DTB: $DTB"
+          ls -lh "$DTB"
+
+          cat > ../patch_419.py << 'PYEOF'
+          import re, sys
+          in_path, out_path = sys.argv[1], sys.argv[2]
+          s = open(in_path).read()
+
+          s = re.sub(r'(memory\s*\{[^}]*?reg\s*=\s*<)[^>]+(>;)',
+                     r'\g<1>0x00 0x80000000 0x01 0x00\g<2>', s, flags=re.S)
+
+          ramoops_new = '''ramoops {
+			status = "okay";
+			compatible = "ramoops";
+			no-map;
+			reg = <0x00 0xa0000000 0x00 0x400000>;
+			record-size = <0x20000>;
+			console-size = <0x100000>;
+			pmsg-size = <0x100000>;
+			max-reason = <0x4>;
+		};'''
+          s = re.sub(r'ramoops\s*\{[^}]*\};', ramoops_new, s, count=1, flags=re.S)
+
+          def fix_splash(m):
+              b = m.group(0)
+              b = re.sub(r'(0x00 0x9d400000 0x00 )0x[0-9a-fA-F]+', r'\g<1>0x2c00000', b)
+              return b
+          s = re.sub(r'[a-zA-Z0-9_,@-]+\s*\{[^{}]*0x00 0x9d400000[^{}]*\};', fix_splash, s, flags=re.S)
+
+          if 'simple-framebuffer' not in s:
+              fb = '''
+	framebuffer@9d400000 {
+		compatible = "simple-framebuffer";
+		reg = <0x0 0x9d400000 0x0 0x8e6200>;
+		width = <1080>;
+		height = <2160>;
+		stride = <4320>;
+		format = "a8r8g8b8";
+		status = "okay";
+	};
+'''
+              s = s.replace('/ {', '/ {' + fb, 1)
+
+          def fix_bootargs(m):
+              val = m.group(1).replace('quiet', '').strip()
+              extra = "console=ttyMSM0,115200,n8 console=tty0 fbcon=map:0 ignore_loglevel loglevel=8"
+              if 'console=tty0' not in val:
+                  val = (val + ' ' + extra).strip()
+              return f'bootargs = "{val}";'
+          s = re.sub(r'bootargs\s*=\s*"([^"]*)";', fix_bootargs, s, count=1)
+
+          open(out_path, 'w').write(s)
+          print("Patched DTS written to", out_path)
+          PYEOF
+
+          dtc -I dtb -O dts "$DTB" > 419_raw.dts 2>/dev/null || true
+          python3 ../patch_419.py 419_raw.dts 419_patched.dts
+          dtc -I dts -O dtb -o 419_patched.dtb 419_patched.dts
+
           python3 ../qcdt_tool.py extract stock_kernel_dtb stock_first.dtb
           dtc -I dtb -O dts stock_first.dtb > stock_first.dts 2>/dev/null || true
-
-          dtc -I dtb -O dts "$DTB" > 419.dts 2>/dev/null || true
-          python3 ../qcdt_tool.py inject stock_first.dts 419.dts 419_ids.dts
+          python3 ../qcdt_tool.py inject stock_first.dts 419_patched.dts 419_ids.dts
           dtc -I dts -O dtb -o 419_ids.dtb 419_ids.dts
 
           if head -c 4 stock_kernel_dtb | grep -q "QCDT"; then
@@ -179,15 +243,15 @@ jobs:
           else
             cp 419_ids.dtb 419_qcdt.dtb
           fi
-          ls -lh 419_qcdt.dtb
 
-          echo "=== Repack stock control ==="
-          cp stock_kernel kernel
-          cp stock_kernel_dtb kernel_dtb
-          ../magiskboot repack boot.img new-boot-stock.img
-          ls -lh new-boot-stock.img
+          if [ -f header ]; then
+            if grep -qE "^cmdline[[:space:]]*=" header; then
+              sed -i -E 's|^cmdline[[:space:]]*=.*|& console=tty0 fbcon=map:0 ignore_loglevel loglevel=8|' header
+            else
+              echo "cmdline=console=ttyMSM0,115200,n8 console=tty0 fbcon=map:0 ignore_loglevel loglevel=8" >> header
+            fi
+          fi
 
-          echo "=== Repack 4.19 non-dynamic ==="
           cp ../out/arch/arm64/boot/Image.gz kernel
           cp 419_qcdt.dtb kernel_dtb
           ../magiskboot repack boot.img new-boot-419-nondyn.img
@@ -199,6 +263,6 @@ jobs:
           name: boot-419-nondyn
           path: |
             work/new-boot-419-nondyn.img
-            work/new-boot-stock.img
-            work/419.dts
+            work/419_patched.dts
             work/stock_first.dts
+            out_modules/
