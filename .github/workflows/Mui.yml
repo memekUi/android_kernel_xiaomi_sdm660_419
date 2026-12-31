@@ -27,7 +27,7 @@ jobs:
           echo "ANDROID_NDK=$PWD/android-ndk-r27d" >> $GITHUB_ENV
           echo "$PWD/android-ndk-r27d/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_PATH
 
-      - name: Patch vDSO Makefile, DPU trace header, and strnstr call
+      - name: Patch vDSO, DPU trace, strnstr, and DSI include path
         run: |
           # 1. Fix vDSO linking biar pakai LD (ld.lld), bukan CC
           VDSO_MK="arch/arm64/kernel/vdso/Makefile"
@@ -44,17 +44,23 @@ jobs:
             grep -n "TRACE_INCLUDE_PATH" "$DPU_TRACE" || true
           fi
 
-          # 3. Tambahin include path di Makefile MSM biar aman
+          # 3. Tambahin include path di Makefile MSM buat dpu1 & dsi
           MSM_MK="drivers/gpu/drm/msm/Makefile"
-          if [ -f "$MSM_MK" ] && ! grep -q "disp/dpu1" "$MSM_MK"; then
-            echo 'ccflags-y += -I$(srctree)/drivers/gpu/drm/msm -I$(srctree)/drivers/gpu/drm/msm/disp/dpu1' >> "$MSM_MK"
-            echo "Patched $MSM_MK"
+          if [ -f "$MSM_MK" ]; then
+            # Tambahin include path dsi biar dsi_phy.c bisa nemuin dsi.h
+            if ! grep -q "drivers/gpu/drm/msm/dsi" "$MSM_MK"; then
+              echo 'ccflags-y += -I$(srctree)/drivers/gpu/drm/msm/dsi' >> "$MSM_MK"
+              echo "Patched $MSM_MK (DSI include path)"
+            fi
+            if ! grep -q "disp/dpu1" "$MSM_MK"; then
+              echo 'ccflags-y += -I$(srctree)/drivers/gpu/drm/msm/disp/dpu1' >> "$MSM_MK"
+              echo "Patched $MSM_MK (DPU include path)"
+            fi
           fi
 
-          # 4. Fix strnstr call di msm_drv.c (tambah argumen ke-3: strlen)
+          # 4. Fix strnstr call di msm_drv.c
           MSM_DRV="drivers/gpu/drm/msm/msm_drv.c"
           if [ -f "$MSM_DRV" ]; then
-            # Ganti pemanggilan strnstr dengan 2 argumen menjadi 3 argumen
             sed -i -E 's/strnstr\(dev_name\(dev\), "mdp"\)/strnstr(dev_name(dev), "mdp", strlen("mdp"))/g' "$MSM_DRV"
             echo "Patched $MSM_DRV:"
             grep -n "strnstr" "$MSM_DRV" || true
@@ -88,13 +94,13 @@ jobs:
             --enable HW_CONSOLE --enable DUMMY_CONSOLE --enable FRAMEBUFFER_CONSOLE --enable FONT_8x16 \
             --enable EXT4_FS --enable F2FS_FS \
             --enable MMC --enable MMC_BLOCK --enable MMC_SDHCI --enable MMC_SDHCI_MSM \
-            --enable DRM --enable DRM_MSM \
+            --enable DRM --enable DRM_MSM --enable DRM_MSM_DSI \
             --enable BLK_DEV_INITRD --enable RD_GZIP --enable ANDROID_BINDER_IPC --enable DEVTMPFS --enable TMPFS || true
 
           make O=out $COMMON olddefconfig
 
           echo "=== Check critical config ==="
-          grep -E "CONFIG_CMDLINE|CONFIG_LTO|CONFIG_CFI|CONFIG_FB_SIMPLE|CONFIG_FRAMEBUFFER_CONSOLE|CONFIG_VT=|CONFIG_VT_CONSOLE|CONFIG_PSTORE|CONFIG_MMC_SDHCI_MSM|CONFIG_DRM_MSM" out/.config || true
+          grep -E "CONFIG_CMDLINE|CONFIG_LTO|CONFIG_CFI|CONFIG_FB_SIMPLE|CONFIG_FRAMEBUFFER_CONSOLE|CONFIG_VT=|CONFIG_VT_CONSOLE|CONFIG_PSTORE|CONFIG_MMC_SDHCI_MSM|CONFIG_DRM_MSM|CONFIG_DRM_MSM_DSI" out/.config || true
 
       - name: Build Kernel + DTB + Modules
         run: |
